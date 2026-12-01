@@ -24,6 +24,7 @@ services:
     networks:
       - arsa
       - nginx
+      - servers
     volumes:
       - arsa-db-volume:/app/db
       - arsa-servers-volume:/app/ars/servers
@@ -44,3 +45,7 @@ networks:
   nginx:
     name: nginx-proxy
     external: true
+  # The backend starts the game servers on this network and queries them over it (A2S, RCON).
+  # Not internal: the servers need internet access. Must match ARSA_SERVER_NETWORK.
+  servers:
+    name: arsa-servers
