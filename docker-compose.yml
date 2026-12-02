@@ -49,3 +49,6 @@ networks:
   # Not internal: the servers need internet access. Must match ARSA_SERVER_NETWORK.
   servers:
     name: arsa-servers
+    driver_opts:
+      # Fixed bridge interface name, so a firewall can allow it (see README)
+      com.docker.network.bridge.name: arsa-servers
