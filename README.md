@@ -207,6 +207,13 @@ docker compose ps
 docker compose logs -f backend
 ```
 
+On hosts with firewalld, add the game servers' network bridge to Docker's `docker` zone, or players can't reach the servers. Docker doesn't do it. The bridge keeps its name `arsa-servers` when the network is recreated, so this is needed only once:
+
+```bash
+sudo firewall-cmd --zone=docker --add-interface=arsa-servers
+sudo firewall-cmd --permanent --zone=docker --add-interface=arsa-servers
+```
+
 Once the reverse proxy routes to both services, the frontend is reachable at `ARSA_OIDC_FRONTEND_URI`, and logging in will route through Keycloak and back via `ARSA_OIDC_CALLBACK_URI`.
 
 When upgrading from a version where the containers ran as root, follow [section 8](#upgrading-from-root-containers) first.
@@ -275,9 +282,9 @@ The anonymous volume the old backend image created for `/app/ars` is no longer u
 - **Backend exits with "attempt to write a readonly database"** or **`ars` servers can't write their logs or download mods** — the volumes contain files owned by root. Run the `chown` from [Upgrading from root containers](#upgrading-from-root-containers).
 - **Backend exits with "Permission denied" on startup** — `ARSA_BASE_PATH` is still set to a path outside the mounted volumes (e.g. `/ars/arsa`). Remove it from `.env`.
 - **Game servers start, but don't find their config** — the volume names in `docker volume ls` don't match `ARSA_SERVER_VOLUME` / `ARSA_REPO_VOLUME`.
-- **Game servers run, but players can't connect** — on hosts with firewalld, Docker only lets forwarded traffic through to interfaces in its `docker` zone, and may miss adding the `arsa-servers` bridge, for example when firewalld starts after Docker. Check with `firewall-cmd --get-zone-of-interface=arsa-servers`. If it doesn't say `docker`, add the bridge permanently:
+- **Game servers run, but players can't connect** — on hosts with firewalld, Docker only lets forwarded traffic through to interfaces in its `docker` zone. Docker puts only `docker0` there, not the bridges of other networks such as `arsa-servers` (seen with Docker 29). Check with `firewall-cmd --get-zone-of-interface=arsa-servers`. If it doesn't say `docker`, add the bridge, now and permanently:
   ```bash
+  sudo firewall-cmd --zone=docker --add-interface=arsa-servers
   sudo firewall-cmd --permanent --zone=docker --add-interface=arsa-servers
-  sudo firewall-cmd --reload
   ```
   If `ip link show arsa-servers` finds no interface, the network was created before ARSA named its bridge, and its bridge is called `br-<network id>`. Stop all game servers in ARSA, then run `docker compose down`, `docker network rm arsa-servers` and `docker compose up -d`. The servers get a new container on their next start.
