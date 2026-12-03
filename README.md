@@ -92,6 +92,7 @@ services:
     networks:
       - arsa
       - nginx
+      - servers
     volumes:
       - arsa-db-volume:/app/db
       - arsa-servers-volume:/app/ars/servers
@@ -113,9 +114,13 @@ networks:
   nginx:
     name: nginx-proxy
     external: true
+  # The backend starts the game servers on this network and queries them over it (A2S, RCON).
+  # Not internal: the servers need internet access. Must match ARSA_SERVER_NETWORK.
+  servers:
+    name: arsa-servers
 ```
 
-> **Networking:** neither service publishes a port. They are reached through the reverse proxy on the external `nginx-proxy` network. The `arsa` network is `internal: true`, which blocks all outbound traffic on it, so the backend's outbound access to Keycloak and the workshop also goes through `nginx-proxy`; that network must therefore not be internal. The game server containers are not on either network: the backend starts them on the default `bridge` network and publishes their UDP ports on the host.
+> **Networking:** neither service publishes a port. They are reached through the reverse proxy on the external `nginx-proxy` network. The `arsa` network is `internal: true`, which blocks all outbound traffic on it, so the backend's outbound access to Keycloak and the workshop also goes through `nginx-proxy`; that network must therefore not be internal. The game server containers are not on either network: the backend starts them on the `arsa-servers` network (`ARSA_SERVER_NETWORK`), which it joins itself to query them over A2S and RCON. Their game and A2S ports are published on the host. The RCON port is only published with `ARSA_PUBLISH_RCON=true`. Servers created before this network existed are connected to it on their next start, or by the backend while they run.
 
 > **Volume paths:** the backend image declares `/app/db`, `/app/ars/servers` and `/app/ars/repo` as volumes, and with `ARSA_BASE_PATH` unset it reads and writes the server files under `/app/ars`. Mounting the volumes anywhere else leaves anonymous volumes behind.
 
@@ -137,6 +142,8 @@ ARSA_OIDC_ISSUER=https://auth.gruppe-adler.de/realms/grad
 ARSA_OIDC_CALLBACK_URI=http://localhost:3000/api/v2/auth/callback
 ARSA_OIDC_FRONTEND_URI=http://localhost:5173/
 ARSA_ARS_CONTAINER=ghcr.io/gruppe-adler/ars-image
+ARSA_SERVER_NETWORK=arsa-servers
+ARSA_PUBLISH_RCON=false
 ARSA_IP_ADDR=127.0.0.1
 # group id of /var/run/docker.sock on the host: stat -c %g /var/run/docker.sock
 DOCKER_GID=<docker-socket-gid>
@@ -164,7 +171,9 @@ DOCKER_GID=<docker-socket-gid>
 | `ARSA_OIDC_FRONTEND_URI`  | Where the backend sends the browser back to once login/session handling is done.                                                                                                                                                                                |
 | `ARSA_ARS_CONTAINER`      | Image reference the backend uses when it spins up individual dedicated-server containers.                                                                                                                                                                       |
 | `ARSA_ARS_USER`           | Optional, default `1000:1000`. `uid:gid` the `ars` containers run as. Must own the servers and repo volumes, i.e. be the same user as the backend.                                                                                                              |
-| `ARSA_IP_ADDR`            | Public IP address of the host, shown to users so they can connect to the game servers. Defaults to the detected local IP. The server ports are always published on all host interfaces.                                                                        |
+| `ARSA_SERVER_NETWORK`     | Optional, default `arsa-servers`. Docker network the `ars` containers run on. The backend has to be on it too, so it must match the `servers` network in the compose file. Created by the backend if it doesn't exist. Its bridge interface on the host has the same name, if the name has at most 15 characters. |
+| `ARSA_PUBLISH_RCON`       | Optional, default `false`. `true` publishes each server's RCON port on the host, for external RCON tools. The backend reaches RCON over `ARSA_SERVER_NETWORK` either way. The servers run RCON with `admin` permission, so these tools get full admin access (kick, ban, shutdown). |
+| `ARSA_IP_ADDR`            | Public IP address of the host, shown to users so they can connect to the game servers. Defaults to the detected local IP. The game and A2S ports are always published on all host interfaces.                                                                        |
 | `ARSA_BASE_PATH`          | Optional, default `./ars` (`/app/ars` in the container). Directory the backend keeps server files (`servers/`) and mods (`repo/`) in. Leave it unset with the compose file.                                                                                     |
 | `DOCKER_GID`              | Read by `docker-compose.yml`, not the backend: the group id of `/var/run/docker.sock` on the host, added to the backend's groups so it can use the Docker API.                                                                                                  |
 
@@ -196,6 +205,13 @@ docker compose up -d
 # Check status / logs
 docker compose ps
 docker compose logs -f backend
+```
+
+On hosts with firewalld, add the game servers' network bridge to Docker's `docker` zone, or players can't reach the servers. Docker doesn't do it. The bridge keeps its name `arsa-servers` when the network is recreated, so this is needed only once:
+
+```bash
+sudo firewall-cmd --zone=docker --add-interface=arsa-servers
+sudo firewall-cmd --permanent --zone=docker --add-interface=arsa-servers
 ```
 
 Once the reverse proxy routes to both services, the frontend is reachable at `ARSA_OIDC_FRONTEND_URI`, and logging in will route through Keycloak and back via `ARSA_OIDC_CALLBACK_URI`.
@@ -251,6 +267,9 @@ The anonymous volume the old backend image created for `/app/ars` is no longer u
 - The `ars` containers run untrusted workshop mod scripts and accept connections from the internet. They run as `1000:1000` with all capabilities dropped and `no-new-privileges`.
 - `.env` contains a live OIDC client secret — do not check it into a public (or even private, non-restricted) repository. Consider a secrets manager for production deployments.
 - The `arsa` network is `internal: true`, so traffic between frontend and backend stays off the outside networks. The only path in from outside is the reverse proxy on `nginx-proxy`.
+- The backend shares the `arsa-servers` network with the `ars` containers, so code running in a game server (including mod scripts) can reach the backend's API on port 3000 directly instead of through the proxy. The API still requires a logged-in session.
+- RCON is not published on the host by default. Only the backend, and the other containers on `arsa-servers`, can reach it. Keep the RCON password strong either way.
+- The backend always runs a server's RCON with `admin` permission, whatever the server config says, and decides itself who may use it: `ARSA_ADMIN_ROLE` for every command, `ARSA_ACCESS_ROLE` for the player list only. Anyone who has the RCON password and can reach the port, for example with `ARSA_PUBLISH_RCON=true`, gets full admin access and bypasses these role checks.
 
 ---
 
@@ -263,3 +282,9 @@ The anonymous volume the old backend image created for `/app/ars` is no longer u
 - **Backend exits with "attempt to write a readonly database"** or **`ars` servers can't write their logs or download mods** — the volumes contain files owned by root. Run the `chown` from [Upgrading from root containers](#upgrading-from-root-containers).
 - **Backend exits with "Permission denied" on startup** — `ARSA_BASE_PATH` is still set to a path outside the mounted volumes (e.g. `/ars/arsa`). Remove it from `.env`.
 - **Game servers start, but don't find their config** — the volume names in `docker volume ls` don't match `ARSA_SERVER_VOLUME` / `ARSA_REPO_VOLUME`.
+- **Game servers run, but players can't connect** — on hosts with firewalld, Docker only lets forwarded traffic through to interfaces in its `docker` zone. Docker puts only `docker0` there, not the bridges of other networks such as `arsa-servers` (seen with Docker 29). Check with `firewall-cmd --get-zone-of-interface=arsa-servers`. If it doesn't say `docker`, add the bridge, now and permanently:
+  ```bash
+  sudo firewall-cmd --zone=docker --add-interface=arsa-servers
+  sudo firewall-cmd --permanent --zone=docker --add-interface=arsa-servers
+  ```
+  If `ip link show arsa-servers` finds no interface, the network was created before ARSA named its bridge, and its bridge is called `br-<network id>`. Stop all game servers in ARSA, then run `docker compose down`, `docker network rm arsa-servers` and `docker compose up -d`. The servers get a new container on their next start.
