@@ -120,7 +120,7 @@ networks:
     name: arsa-servers
 ```
 
-> **Networking:** neither service publishes a port. They are reached through the reverse proxy on the external `nginx-proxy` network. The `arsa` network is `internal: true`, which blocks all outbound traffic on it, so the backend's outbound access to Keycloak and the workshop also goes through `nginx-proxy`; that network must therefore not be internal. The game server containers are not on either network: the backend starts them on the `arsa-servers` network (`ARSA_SERVER_NETWORK`), which it joins itself to query them over A2S and RCON. Their game and A2S ports are published on the host. The RCON port is only published with `ARSA_PUBLISH_RCON=true`. Servers created before this network existed are connected to it on their next start, or by the backend while they run.
+> **Networking:** neither service publishes a port. They are reached through the reverse proxy on the external `nginx-proxy` network. The `arsa` network is `internal: true`, which blocks all outbound traffic on it, so the backend's outbound access to Keycloak and the workshop also goes through `nginx-proxy`; that network must therefore not be internal. The game server containers are not on either network: the backend starts them on the `arsa-servers` network (`ARSA_SERVER_NETWORK`), which it joins itself to query them over A2S and RCON. Their game port is always published on the host. The A2S port is published unless `ARSA_PUBLISH_A2S=false`, and the RCON port only with `ARSA_PUBLISH_RCON=true`. Servers created before this network existed are connected to it on their next start, or by the backend while they run.
 
 > **Volume paths:** the backend image declares `/app/db`, `/app/ars/servers` and `/app/ars/repo` as volumes, and with `ARSA_BASE_PATH` unset it reads and writes the server files under `/app/ars`. Mounting the volumes anywhere else leaves anonymous volumes behind.
 
@@ -144,6 +144,7 @@ ARSA_OIDC_FRONTEND_URI=http://localhost:5173/
 ARSA_ARS_CONTAINER=ghcr.io/gruppe-adler/ars-image
 ARSA_SERVER_NETWORK=arsa-servers
 ARSA_PUBLISH_RCON=false
+ARSA_PUBLISH_A2S=true
 ARSA_IP_ADDR=127.0.0.1
 # group id of /var/run/docker.sock on the host: stat -c %g /var/run/docker.sock
 DOCKER_GID=<docker-socket-gid>
@@ -173,7 +174,8 @@ DOCKER_GID=<docker-socket-gid>
 | `ARSA_ARS_USER`           | Optional, default `1000:1000`. `uid:gid` the `ars` containers run as. Must own the servers and repo volumes, i.e. be the same user as the backend.                                                                                                              |
 | `ARSA_SERVER_NETWORK`     | Optional, default `arsa-servers`. Docker network the `ars` containers run on. The backend has to be on it too, so it must match the `servers` network in the compose file. Created by the backend if it doesn't exist. Its bridge interface on the host has the same name, if the name has at most 15 characters. |
 | `ARSA_PUBLISH_RCON`       | Optional, default `false`. `true` publishes each server's RCON port on the host, for external RCON tools. The backend reaches RCON over `ARSA_SERVER_NETWORK` either way. The servers run RCON with `admin` permission, so these tools get full admin access (kick, ban, shutdown). |
-| `ARSA_IP_ADDR`            | Public IP address of the host, shown to users so they can connect to the game servers. Defaults to the detected local IP. The game and A2S ports are always published on all host interfaces.                                                                        |
+| `ARSA_PUBLISH_A2S`        | Optional, default `true`. `false` keeps each server's A2S port off the host. The in-game server browser and joining don't need it, and the backend queries A2S over `ARSA_SERVER_NETWORK` either way. Trackers like BattleMetrics and Steam's server browser query it from outside, so they stop seeing the servers. Port groups and the firewall hint then leave the A2S port out. |
+| `ARSA_IP_ADDR`            | Public IP address of the host, shown to users so they can connect to the game servers. Defaults to the detected local IP. The game port, and the A2S and RCON ports when published, are bound on all host interfaces.                                                                        |
 | `ARSA_BASE_PATH`          | Optional, default `./ars` (`/app/ars` in the container). Directory the backend keeps server files (`servers/`) and mods (`repo/`) in. Leave it unset with the compose file.                                                                                     |
 | `DOCKER_GID`              | Read by `docker-compose.yml`, not the backend: the group id of `/var/run/docker.sock` on the host, added to the backend's groups so it can use the Docker API.                                                                                                  |
 
